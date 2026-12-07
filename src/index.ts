@@ -153,10 +153,9 @@ const handleResizes: ResizeObserverCallback = (entries) => {
 
 /**
  * Determine if an element is fully outside of the current viewport.
- * @param el - Element to test
+ * @param rect - Fresh viewport-relative rect already measured for this change
  */
-function isOffscreen(el: Element): boolean {
-  const rect = (el as HTMLElement).getBoundingClientRect()
+function isOffscreen(rect: DOMRect): boolean {
   const vw = root?.clientWidth || 0
   const vh = root?.clientHeight || 0
   return rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw
@@ -389,13 +388,17 @@ function remeasureAfterMove(e: Event) {
  * @returns
  */
 function getElements(mutations: MutationRecord[]): Set<Element> | false {
-  const observedNodes = mutations.reduce((nodes: Node[], mutation) => {
-    return [
-      ...nodes,
-      ...Array.from(mutation.addedNodes),
-      ...Array.from(mutation.removedNodes),
-    ]
-  }, [])
+  const observedNodes: Node[] = []
+  for (const mutation of mutations) {
+    for (let i = 0; i < mutation.addedNodes.length; i++) {
+      const node = mutation.addedNodes.item(i)
+      if (node) observedNodes.push(node)
+    }
+    for (let i = 0; i < mutation.removedNodes.length; i++) {
+      const node = mutation.removedNodes.item(i)
+      if (node) observedNodes.push(node)
+    }
+  }
   // Short circuit if _only_ comment nodes are observed
   const onlyCommentNodesObserved = observedNodes.every(
     (node) => node.nodeName === "#comment",
@@ -505,10 +508,10 @@ function getScrollOffset(el: Element) {
 /**
  * Get the coordinates of elements adjusted for scroll position.
  * @param el - Element
+ * @param rect - Viewport-relative rect measured alongside the movement check
  * @returns
  */
-function getCoords(el: Element): Coordinates {
-  const rect = el.getBoundingClientRect()
+function getCoords(el: Element, rect: DOMRect = el.getBoundingClientRect()): Coordinates {
   const { x, y } = getScrollOffset(el)
   return {
     top: rect.top + y,
@@ -650,9 +653,10 @@ function ended(el: Element, action: AutoAnimateAction, opts = getOptions(el)) {
  */
 function remain(el: Element) {
   const oldCoords = coords.get(el)
-  const newCoords = getCoords(el)
+  const rect = el.getBoundingClientRect()
+  const newCoords = getCoords(el, rect)
   if (!isEnabled(el) || !allowed(el, "remain")) return coords.set(el, newCoords)
-  if (isOffscreen(el)) {
+  if (isOffscreen(rect)) {
     // When element is offscreen, skip FLIP to avoid broken transforms
     coords.set(el, newCoords)
     observePosition(el)
@@ -673,11 +677,20 @@ function remain(el: Element) {
     if (deltaBottom == 0) deltaTop = 0
     if (deltaRight == 0) deltaLeft = 0
 
-    const [widthFrom, widthTo, heightFrom, heightTo] = getTransitionSizes(
-      el,
-      oldCoords,
-      newCoords,
-    )
+    let widthFrom = oldCoords.width
+    let widthTo = newCoords.width
+    let heightFrom = oldCoords.height
+    let heightTo = newCoords.height
+    if (
+      oldCoords.width !== newCoords.width ||
+      oldCoords.height !== newCoords.height
+    ) {
+      ;[widthFrom, widthTo, heightFrom, heightTo] = getTransitionSizes(
+        el,
+        oldCoords,
+        newCoords,
+      )
+    }
     const start: Record<string, any> = {
       transform: `translate(${deltaLeft}px, ${deltaTop}px)`,
     }
@@ -721,11 +734,12 @@ function remain(el: Element) {
  */
 function add(el: Element) {
   if (NEW in el) delete (el as any)[NEW]
-  const newCoords = getCoords(el)
+  const rect = el.getBoundingClientRect()
+  const newCoords = getCoords(el, rect)
   coords.set(el, newCoords)
   const pluginOrOptions = getOptions(el)
   if (!isEnabled(el) || !allowed(el, "add")) return
-  if (isOffscreen(el)) {
+  if (isOffscreen(rect)) {
     // Skip entry animation if element is not visible in viewport
     observePosition(el)
     return
